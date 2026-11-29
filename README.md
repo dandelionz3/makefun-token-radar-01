@@ -1,59 +1,49 @@
-# Token Radar 01
+# Launch Radar — token-radar-01
 
-[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
-[![rank](https://make.fun/badge/token-radar-01/dandelionz3/makefun-token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
-[![reward](https://make.fun/badge/token-radar-01/dandelionz3/makefun-token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+A token launch radar built from the sealed DefiLlama snapshot (29 Nov 2026).
+It ranks every pre-token protocol the snapshot's own exclusion rule allows,
+and costs each one as a farm, dollar by dollar.
 
-Token Radar is a sealed-snapshot view of protocols that the snapshot records
-without a token market record. It orders those projects using an implied-value
-score and includes a practical six-step activity plan for every board row.
-The dashboard also has a separate view of established, live-market protocols.
+## Model: radar-4
 
-## What the score means
+Implied value starts from the listed protocols: a log-log curve
+`log10(FDV) = 3.13 + 0.51 × log10(TVL)` fitted on 89 cleaned comparables,
+times a growth factor from the 7-day TVL move and a seasoning factor from
+protocol age. Launch odds are each cohort's own tokenization record
+(category × age band, shrunk to the global 16.9%). Expected value is
+implied × odds; the farm verdict is net = expected × 10% (the airdrop
+pool) ÷ N farmers − capital − gas, expressed in $/hour (default N = 200,
+the optimistic case; 1,000 / 5,000 on the dashboard to stress-test).
 
-The `radar-2` score starts with snapshot TVL and multiplies it by the median
-market-cap-to-TVL ratio for live protocols in that project's category. When
-fewer than three same-category examples qualify, the overall live-token median
-is used instead. The ratio is capped at 2.0.
-
-It then applies a growth factor from the seven-day TVL change, clamped to
-−60% through 120% and weighted by 0.5; a maturity factor from 0.6 to 1.0 over
-1,095 days (unknown ages use 365 days); and a chain factor that adds 2% per
-additional chain, up to four. The result is rounded to whole dollars.
-These are ranking assumptions, not a prediction or promise of a token launch.
-The snapshot's absence of market cap, Gecko id, and symbol is the entry's
-operational definition of “pre-token”; it cannot prove that no token exists.
-
-The submitted board has 178 rows: all 40 supplied watchlist protocols and
-138 additional early candidates selected by the entry's screening rules.
-The dashboard lets readers filter and sort those rows, inspect the arithmetic,
-and adjust display assumptions in a local model sandbox.
+Category-median multiples were tested and dropped: they miss by ×4.91 on
+leave-one-out, against ×2.83 for the curve. The full validation table —
+including the dropped terms — is computed at run time and shown on the
+dashboard, in the method section.
 
 ## Run
 
-Provide a snapshot JSON file, then run:
-
 ```sh
-MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot>
+node main.ts --input <snapshot.json> --output <dir>
 ```
 
-The output contains `board.json`, `data.js`, the static dashboard, screenshots,
-and a dossier assembled from those files. The program uses the supplied input
-and local files; the dashboard does not fetch data from a remote service.
+Defaults: input `/input/snapshot.json`, output `$MAKEFUN_OUTPUT_DIR` or
+`/output`. Node 22+, stdlib only, no network. The program writes
+`board.json`, `data.js`, `dashboard/`, `screenshots/` and `dossier.json`.
+It is deterministic: two runs over the same snapshot are byte-identical.
 
-## Entry details
+## What is in the repo
 
-- Owner: dandelionz3
-- Repository: makefun-token-radar-01
-- Competition: token-radar-01
-- Referral: {referral_code=wzx9n98z}
-- Run: `MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot>`
+- `main.ts` — entry point; reads the snapshot, writes the outputs, fails
+  closed on any board-rule violation.
+- `lib/model.ts` — the radar-4 model: curve fit, launch odds, blind
+  validation (leave-one-out + time-split), farm economics, farm steps.
+- `dashboard/` — static, offline dashboard: board, detail per protocol,
+  filters, live-token comparables, set-aside accounting, method section.
+- `vendor/makefun-board.ts` — kit file, copied verbatim from the official kit.
+- `screenshots/` — board, detail and filtered views.
 
-{owner} dandelionz3
-{repo} makefun-token-radar-01
-{description} A sealed-snapshot radar with an explainable category-relative score, a 178-row pre-token board, concrete farm plans, and a separate live comparables view.
-{run} MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot>
+## The board, in one line
 
----
-
-<sub>Entered on [make.fun](https://make.fun/?ref=wzx9n98z&utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>
+178 ranked rows (the full 40-protocol watchlist + 138 early pre-token
+protocols), 24 live comparables, and 164 set-aside protocols with reasons —
+all 758 snapshot protocols accounted for.

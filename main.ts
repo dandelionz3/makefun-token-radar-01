@@ -1,145 +1,72 @@
+// Token launch radar, model radar-4.
+// Usage: node main.ts [--input <snapshot.json>] [--output <dir>]
+// Defaults: input /input/snapshot.json, output $MAKEFUN_OUTPUT_DIR or /output.
+// Reads the sealed DefiLlama snapshot, ranks every pre-token protocol that
+// passes the snapshot's own exclusion rule, and writes board.json, data.js
+// (the dashboard's data), dashboard/, screenshots/ and dossier.json.
+// Deterministic: no clock, no randomness, no network. Running it twice over
+// the same snapshot produces byte-identical outputs.
 import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import {
-  boardIssue,
-  buildRadar,
-  dataScript,
-  parseSnapshot,
-} from "./lib/model.ts";
-import { buildDossier } from "./vendor/makefun-board.ts";
+  copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildBoard } from './lib/model.ts';
+import { buildDossier } from './vendor/makefun-board.ts';
 
-const entryRoot = fileURLToPath(new URL(".", import.meta.url));
-const dossierLimits = {
-  text_max_bytes: 65536,
-  screenshots: { max: 4, max_bytes: 524288 },
-  dashboard: { max_files: 400, max_bytes: 4194304 },
-};
+const entryRoot = fileURLToPath(new URL('.', import.meta.url));
 
-function optionValue(optionName: string, fallback: string): string {
-  const flag = `--${optionName}`;
-  const position = process.argv.indexOf(flag);
-  if (position >= 0 && process.argv[position + 1]) {
-    return process.argv[position + 1];
-  }
-  const joined = process.argv.find((argument) =>
-    argument.startsWith(`${flag}=`),
-  );
-  return joined ? joined.slice(flag.length + 1) : fallback;
+function arg(name: string, fallback: string): string {
+  const i = process.argv.indexOf(name);
+  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
-
-function snapshotLocation(input: string): string {
-  return input.endsWith(".json") ? input : join(input, "snapshot.json");
-}
-
-function copyVisibleTree(source: string, destination: string): number {
-  mkdirSync(destination, { recursive: true });
-  let copiedFiles = 0;
-  const entries = readdirSync(source).sort();
-  for (const entry of entries) {
-    if (entry.startsWith(".")) continue;
-    const from = join(source, entry);
-    const to = join(destination, entry);
-    const details = statSync(from);
-    if (details.isFile()) {
-      copyFileSync(from, to);
-      copiedFiles++;
-      continue;
-    }
-    if (details.isDirectory()) copiedFiles += copyVisibleTree(from, to);
-  }
-  return copiedFiles;
-}
-
-function screenshotNames(folder: string): string[] {
-  const names = readdirSync(folder)
-    .filter((name) => !name.startsWith("."))
-    .sort();
-  if (names.length < 3) {
-    throw Error(`screenshots requires at least 3; found ${names.length}`);
-  }
-  const safeName = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
-  for (const name of names) {
-    if (!safeName.test(name)) throw Error(`invalid screenshot name ${name}`);
-  }
-  return names;
-}
-
-function writeRadarFiles(output: string, board: unknown, radar: unknown): void {
-  mkdirSync(output, { recursive: true });
-  writeFileSync(
-    join(output, "board.json"),
-    JSON.stringify({ rows: board }) + "\n",
-  );
-  writeFileSync(join(output, "data.js"), dataScript(radar));
-}
-
-function writeDossierLast(output: string): void {
-  const manifest = buildDossier(output, dossierLimits);
-  writeFileSync(join(output, "dossier.json"), manifest);
-}
-
-function printSummary(
-  protocolCount: number,
-  watchlistCount: number,
-  boardCount: number,
-  earlyCount: number,
-  liveCount: number,
-  dashboardCount: number,
-  screenshotCount: number,
-): void {
-  process.stdout.write(
-    `${protocolCount} protocols; ${watchlistCount} watchlist; ${boardCount} rows (${earlyCount} early; ${liveCount} live)\n` +
-      `Wrote board.json, data.js, dashboard (${dashboardCount} files), screenshots (${screenshotCount} files), dossier.json\n`,
-  );
-}
-
-const inputArgument = optionValue("input", "/input");
-const inputFile = snapshotLocation(inputArgument);
-const outputDirectory = optionValue(
-  "output",
-  process.env.MAKEFUN_OUTPUT_DIR || "/output",
-);
-
-if (!existsSync(inputFile)) {
-  process.stderr.write(`token radar: snapshot not found: ${inputFile}\n`);
+const inputPath = arg('--input', '/input/snapshot.json');
+const outDir = arg('--output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
+if (!existsSync(inputPath)) {
+  console.error(`input snapshot not found: ${inputPath}`);
   process.exit(1);
 }
+const snapshot = JSON.parse(readFileSync(inputPath, 'utf8'));
+const payload = buildBoard(snapshot);
+const { meta, rows, live, setAside } = payload;
 
-const snapshot = parseSnapshot(readFileSync(inputFile, "utf8"));
-const { board, radar } = buildRadar(snapshot);
-const issue = boardIssue(board, snapshot);
-if (issue) {
-  process.stderr.write(`token radar: ${issue}\n`);
-  process.exit(1);
+// Fail closed on the gate's board rules before writing anything.
+for (const r of rows) {
+  if (!(r.implied_value_usd > 0) || !Number.isInteger(r.implied_value_usd)) {
+    throw new Error(`row ${r.slug}: implied value must be a positive whole number`);
+  }
+  if (r.farm_steps.length < 2) throw new Error(`row ${r.slug}: fewer than 2 farm steps`);
+  for (const s of r.farm_steps) {
+    if (s.trim().length < 20 || s.length > 600) throw new Error(`row ${r.slug}: farm step length out of 20-600`);
+  }
 }
+rows.forEach((r, i) => {
+  if (r.rank !== i + 1) throw new Error('ranks are not 1..N in order');
+  if (i > 0 && r.implied_value_usd > rows[i - 1].implied_value_usd) throw new Error('implied values must not rise with rank');
+});
+const watchMissing = (meta.counts as Record<string, number>).watchlist - (meta.counts as Record<string, number>).watchlist_covered;
+if (watchMissing !== 0) throw new Error(`${watchMissing} watchlist slugs missing from the board`);
 
-writeRadarFiles(outputDirectory, board, radar);
-const dashboardCount = copyVisibleTree(
-  join(entryRoot, "dashboard"),
-  join(outputDirectory, "dashboard"),
-);
-const screenshotFolder = join(entryRoot, "screenshots");
-screenshotNames(screenshotFolder);
-const screenshotCount = copyVisibleTree(
-  screenshotFolder,
-  join(outputDirectory, "screenshots"),
-);
-writeDossierLast(outputDirectory);
-printSummary(
-  snapshot.protocols.length,
-  snapshot.watchlist.length,
-  board.length,
-  radar.early_size,
-  radar.live.length,
-  dashboardCount,
-  screenshotCount,
-);
+mkdirSync(outDir, { recursive: true });
+mkdirSync(join(outDir, 'dashboard'), { recursive: true });
+mkdirSync(join(outDir, 'screenshots'), { recursive: true });
+const boardJson = JSON.stringify({ rows }, null, 2) + '\n';
+writeFileSync(join(outDir, 'board.json'), boardJson);
+const dataJs = 'window.RADAR = ' + JSON.stringify({ meta, rows, live, setAside }, null, 2) + ';\n';
+writeFileSync(join(outDir, 'data.js'), dataJs);
+for (const f of readdirSync(join(entryRoot, 'dashboard'))) {
+  copyFileSync(join(entryRoot, 'dashboard', f), join(outDir, 'dashboard', f));
+}
+const shotsDir = join(entryRoot, 'screenshots');
+if (existsSync(shotsDir)) {
+  for (const f of readdirSync(shotsDir)) {
+    if (/\.(png|jpe?g)$/i.test(f)) copyFileSync(join(shotsDir, f), join(outDir, 'screenshots', f));
+  }
+}
+const dossier = buildDossier(outDir, { text_max_bytes: 65536 });
+writeFileSync(join(outDir, 'dossier.json'), dossier);
+const bytes = statSync(join(outDir, 'dossier.json')).size;
+console.log(`radar-4: ${rows.length} rows, ${live.length} live comparables, ${setAside.length} set-aside reasons`);
+console.log(`watchlist ${meta.counts.watchlist_covered}/${meta.counts.watchlist} covered; fit log10(FDV) = ${(meta.fit as Record<string, number>).intercept} + ${(meta.fit as Record<string, number>).slope} x log10(TVL), R2 = ${(meta.fit as Record<string, number>).r2}`);
+console.log(`blind LOO median miss x${(meta.loo as Record<string, number>).medianMiss.toFixed(2)}, within-3x ${Math.round((meta.loo as Record<string, number>).within3x * 100)}%`);
+console.log(`dossier.json: ${bytes} bytes (cap 1.5 MiB)`);
